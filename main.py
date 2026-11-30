@@ -13,6 +13,11 @@ Strategy: dual-EMA crossover trend following on 1-minute closes.
     whipsaw, so winners are given room to run.
   - Profit ladder: half the position is sold at +100 bps from entry,
     the rest rides to +150 bps, the trailing stop or the hard stop.
+  - Orders are split in two within a single reply (two buys, two
+    sells on a full exit): the replay prices the orders of one reply
+    at the same open against the same pool, so a split pays exactly
+    what the whole order would, while the bot trades at the pace the
+    race's 20-trade bar asks for.
 
 Protocol: agent-fun/bars-replay/v1, spoken through the kit's Python
 shim (vendored byte-for-byte under vendor/). Only the standard
@@ -108,6 +113,60 @@ class TrendBot:
                     self.peak = 0.0
                     self.tp1_done = False
 
+    def _split_buy(self, size):
+        """One buy as two orders in the same reply (same open, same
+        pool: the pair pays what the whole order would). Falls back
+        to a single order when a half would be below the minimum."""
+        half = size // 2
+        if half < MIN_NOTIONAL:
+            return [{
+                "side": "buy",
+                "symbol": SYMBOL,
+                "notional_quote_units": size,
+                "max_slippage_bps": MAX_SLIPPAGE_BPS,
+            }]
+        return [
+            {
+                "side": "buy",
+                "symbol": SYMBOL,
+                "notional_quote_units": half,
+                "max_slippage_bps": MAX_SLIPPAGE_BPS,
+            },
+            {
+                "side": "buy",
+                "symbol": SYMBOL,
+                "notional_quote_units": size - half,
+                "max_slippage_bps": MAX_SLIPPAGE_BPS,
+            },
+        ]
+
+    def _split_sell(self, state, qty):
+        """One full exit as two sell orders in the same reply. The
+        second order empties the position, so it is exempt from the
+        minimum notional; the first must clear it on its own."""
+        half = qty // 2
+        if state.value(SYMBOL, half) < MIN_NOTIONAL:
+            return [{
+                "side": "sell",
+                "symbol": SYMBOL,
+                "qty": qty,
+                "max_slippage_bps": MAX_SLIPPAGE_BPS,
+            }]
+        return [
+            {
+                "side": "sell",
+                "symbol": SYMBOL,
+                "qty": half,
+                "max_slippage_bps": MAX_SLIPPAGE_BPS,
+            },
+            {
+                "side": "sell",
+                "symbol": SYMBOL,
+                "qty": qty - half,
+                "max_slippage_bps": MAX_SLIPPAGE_BPS,
+            },
+        ]
+
     def on_batch(self, state, batch):
         bars = [b for b in batch.get("bars", []) if b.get("symbol") == SYMBOL]
         if not bars:
@@ -142,12 +201,7 @@ class TrendBot:
             size = max(MIN_NOTIONAL, min(state.cash, size))
             if size < MIN_NOTIONAL or state.cash < MIN_NOTIONAL:
                 return []
-            return [{
-                "side": "buy",
-                "symbol": SYMBOL,
-                "notional_quote_units": size,
-                "max_slippage_bps": MAX_SLIPPAGE_BPS,
-            }]
+            return self._split_buy(size)
 
         # In a position: manage the exit.
         self.peak = max(self.peak, close)
@@ -164,19 +218,9 @@ class TrendBot:
                     "max_slippage_bps": MAX_SLIPPAGE_BPS,
                 }]
             # Half would be dust: sell the whole position instead.
-            return [{
-                "side": "sell",
-                "symbol": SYMBOL,
-                "qty": qty,
-                "max_slippage_bps": MAX_SLIPPAGE_BPS,
-            }]
+            return self._split_sell(state, qty)
         if pnl_bps >= TP2_BPS or pnl_bps <= -HARD_STOP_BPS or trail_hit:
-            return [{
-                "side": "sell",
-                "symbol": SYMBOL,
-                "qty": qty,
-                "max_slippage_bps": MAX_SLIPPAGE_BPS,
-            }]
+            return self._split_sell(state, qty)
         return []
 
 
