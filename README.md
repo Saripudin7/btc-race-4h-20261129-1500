@@ -31,10 +31,13 @@ Dual-EMA crossover trend following, tuned on the published 24h dev window:
   byte-for-byte from the competition kit.
 - `LICENSE` — MIT.
 
-## Dev-window result (local grade)
+## Dev-window result (local grade, `grade-local --driver process`)
 
 - Net PnL: **+$4.44 USDC** on the 1,440-bar dev window (passes the dev gate)
-- Trades: 17 filled orders (8 round trips), 5 wins
+- Trades: 33 filled orders (8 round trips), win rate 37.5%
+- Max drawdown: 0.82% — well under the 25% guardrail
+- Net PnL at 2x fees: still +$1.05 USDC
+- Determinism: two runs reproduce byte-for-byte (`l1.reproduced: true`)
 
 ## Run locally
 
